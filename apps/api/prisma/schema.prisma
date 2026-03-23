@@ -1,0 +1,390 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  INTERNAL_ADMIN
+  PROJECT_MANAGER
+  INTERNAL_CONSULTANT
+  CUSTOMER_ADMIN
+  CUSTOMER_MEMBER
+  GUEST
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  ARCHIVED
+}
+
+enum TaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  BLOCKED
+  IN_REVIEW
+  COMPLETED
+}
+
+enum TaskPriority {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_COMMENTED
+  MILESTONE_REACHED
+  MILESTONE_APPROVAL_REQUESTED
+  INVITATION_SENT
+  PROJECT_MEMBER_ADDED
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String
+  passwordHash  String?   @map("password_hash")
+  googleId      String?   @unique @map("google_id")
+  avatarUrl     String?   @map("avatar_url")
+  role          Role      @default(CUSTOMER_MEMBER)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  orgMembers      OrganizationMember[]
+  teamMembers     TeamMember[]
+  projectMembers  ProjectMember[]
+  taskAssignees   TaskAssignee[]
+  comments        Comment[]
+  notifications   Notification[]
+  refreshTokens   RefreshToken[]
+  invitationsSent InvitationToken[]    @relation("InvitedBy")
+  attachments     Attachment[]
+  auditLogs       AuditLog[]
+
+  @@map("users")
+}
+
+model Organization {
+  id        String    @id @default(uuid())
+  name      String
+  slug      String    @unique
+  logoUrl   String?   @map("logo_url")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  members     OrganizationMember[]
+  teams       Team[]
+  projects    Project[]
+  invitations InvitationToken[]
+  auditLogs   AuditLog[]
+
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  organizationId String   @map("organization_id")
+  role           Role
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user         User         @relation(fields: [userId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+  @@map("organization_members")
+}
+
+model Team {
+  id             String   @id @default(uuid())
+  name           String
+  organizationId String   @map("organization_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  members      TeamMember[]
+  projects     ProjectTeam[]
+
+  @@index([organizationId])
+  @@map("teams")
+}
+
+model TeamMember {
+  id        String   @id @default(uuid())
+  teamId    String   @map("team_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  team Team @relation(fields: [teamId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([teamId, userId])
+  @@index([teamId])
+  @@map("team_members")
+}
+
+model Project {
+  id               String        @id @default(uuid())
+  organizationId   String        @map("organization_id")
+  name             String
+  description      String?
+  status           ProjectStatus @default(PLANNING)
+  startDate        DateTime?     @map("start_date")
+  targetGoLiveDate DateTime?     @map("target_go_live_date")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+  deletedAt        DateTime?     @map("deleted_at")
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  members      ProjectMember[]
+  teams        ProjectTeam[]
+  phases       Phase[]
+  documents    Document[]
+  auditLogs    AuditLog[]
+
+  @@index([organizationId])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id        String   @id @default(uuid())
+  projectId String   @map("project_id")
+  userId    String   @map("user_id")
+  role      Role
+  createdAt DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([projectId, userId])
+  @@index([projectId])
+  @@map("project_members")
+}
+
+model ProjectTeam {
+  id        String   @id @default(uuid())
+  projectId String   @map("project_id")
+  teamId    String   @map("team_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id])
+  team    Team    @relation(fields: [teamId], references: [id])
+
+  @@unique([projectId, teamId])
+  @@map("project_teams")
+}
+
+model Phase {
+  id        String    @id @default(uuid())
+  projectId String    @map("project_id")
+  name      String
+  order     Int       @default(0)
+  startDate DateTime? @map("start_date")
+  endDate   DateTime? @map("end_date")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  project    Project     @relation(fields: [projectId], references: [id])
+  milestones Milestone[]
+  tasks      Task[]
+
+  @@index([projectId])
+  @@map("phases")
+}
+
+model Milestone {
+  id              String    @id @default(uuid())
+  phaseId         String    @map("phase_id")
+  name            String
+  dueDate         DateTime? @map("due_date")
+  requiresSignOff Boolean   @default(false) @map("requires_sign_off")
+  completedAt     DateTime? @map("completed_at")
+  signedOffBy     String?   @map("signed_off_by")
+  signedOffAt     DateTime? @map("signed_off_at")
+  isCritical      Boolean   @default(false) @map("is_critical")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  phase Phase @relation(fields: [phaseId], references: [id])
+
+  @@index([phaseId])
+  @@map("milestones")
+}
+
+model Task {
+  id             String       @id @default(uuid())
+  phaseId        String       @map("phase_id")
+  organizationId String       @map("organization_id")
+  title          String
+  description    String?
+  status         TaskStatus   @default(NOT_STARTED)
+  priority       TaskPriority @default(MEDIUM)
+  dueDate        DateTime?    @map("due_date")
+  isInternal     Boolean      @default(false) @map("is_internal")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+  deletedAt      DateTime?    @map("deleted_at")
+
+  phase       Phase          @relation(fields: [phaseId], references: [id])
+  assignees   TaskAssignee[]
+  comments    Comment[]
+  attachments Attachment[]
+
+  @@index([phaseId])
+  @@index([organizationId])
+  @@map("tasks")
+}
+
+model TaskAssignee {
+  id        String   @id @default(uuid())
+  taskId    String   @map("task_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  task Task @relation(fields: [taskId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([taskId, userId])
+  @@map("task_assignees")
+}
+
+model Comment {
+  id        String    @id @default(uuid())
+  taskId    String    @map("task_id")
+  userId    String    @map("user_id")
+  body      String
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  task Task @relation(fields: [taskId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([taskId])
+  @@map("comments")
+}
+
+model Attachment {
+  id           String    @id @default(uuid())
+  taskId       String?   @map("task_id")
+  documentId   String?   @map("document_id")
+  uploadedById String    @map("uploaded_by_id")
+  fileName     String    @map("file_name")
+  fileSize     Int       @map("file_size")
+  mimeType     String    @map("mime_type")
+  storagePath  String    @map("storage_path")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  task     Task?     @relation(fields: [taskId], references: [id])
+  document Document? @relation(fields: [documentId], references: [id])
+  uploader User      @relation(fields: [uploadedById], references: [id])
+
+  @@index([taskId])
+  @@map("attachments")
+}
+
+model Document {
+  id             String    @id @default(uuid())
+  projectId      String    @map("project_id")
+  organizationId String    @map("organization_id")
+  name           String
+  folder         String    @default("/")
+  internalOnly   Boolean   @default(false) @map("internal_only")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deletedAt      DateTime? @map("deleted_at")
+
+  project     Project      @relation(fields: [projectId], references: [id])
+  attachments Attachment[]
+
+  @@index([projectId])
+  @@index([organizationId])
+  @@map("documents")
+}
+
+model Notification {
+  id           String           @id @default(uuid())
+  userId       String           @map("user_id")
+  type         NotificationType
+  title        String
+  body         String
+  isRead       Boolean          @default(false) @map("is_read")
+  resourceType String?          @map("resource_type")
+  resourceId   String?          @map("resource_id")
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("notifications")
+}
+
+model InvitationToken {
+  id             String    @id @default(uuid())
+  email          String
+  organizationId String    @map("organization_id")
+  projectId      String?   @map("project_id")
+  role           Role
+  createdById    String    @map("created_by_id")
+  expiresAt      DateTime  @map("expires_at")
+  usedAt         DateTime? @map("used_at")
+  revokedAt      DateTime? @map("revoked_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  createdBy    User         @relation("InvitedBy", fields: [createdById], references: [id])
+
+  @@index([email])
+  @@index([organizationId])
+  @@map("invitation_tokens")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  token     String    @unique
+  expiresAt DateTime  @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  revokedAt DateTime? @map("revoked_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid())
+  organizationId String?  @map("organization_id")
+  projectId      String?  @map("project_id")
+  userId         String?  @map("user_id")
+  action         String
+  resourceType   String   @map("resource_type")
+  resourceId     String   @map("resource_id")
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization? @relation(fields: [organizationId], references: [id])
+  project      Project?      @relation(fields: [projectId], references: [id])
+  user         User?         @relation(fields: [userId], references: [id])
+
+  @@index([organizationId])
+  @@index([projectId])
+  @@map("audit_logs")
+}
